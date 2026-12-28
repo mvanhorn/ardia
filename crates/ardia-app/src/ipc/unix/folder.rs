@@ -278,3 +278,91 @@ pub fn ancestor_problem(dir: &Path) -> Option<String> {
     }
     None
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn private_data_dir(dir: &tempfile::TempDir) -> PathBuf {
+        let folder = std::fs::canonicalize(dir.path())
+            .expect("real")
+            .join("data");
+        crate::test_folders::create_dir_all(&folder).expect("folder");
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700)).expect("private");
+        folder
+    }
+
+    #[test]
+    fn repair_owned_lock_mode_repairs_mode_000_regular_file_and_rejects_non_regular() {
+        let dir = crate::test_folders::tempdir().expect("dir");
+        let folder = private_data_dir(&dir);
+
+        let lock = folder.join("ArdiaControl.sock.lock");
+        std::fs::write(&lock, b"").expect("lock");
+        std::fs::set_permissions(&lock, std::fs::Permissions::from_mode(0o000))
+            .expect("unreadable");
+        assert!(repair_owned_lock_mode(&lock));
+        assert_eq!(
+            std::fs::symlink_metadata(&lock).expect("lock").mode() & 0o7777,
+            0o600
+        );
+
+        let target = folder.join("target");
+        std::fs::write(&target, b"").expect("target");
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o000))
+            .expect("unreadable target");
+        let link = folder.join("linked.lock");
+        std::os::unix::fs::symlink(&target, &link).expect("symlink");
+        assert!(!repair_owned_lock_mode(&link));
+        assert_eq!(
+            std::fs::symlink_metadata(&target).expect("target").mode() & 0o7777,
+            0o000
+        );
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o600))
+            .expect("restore target");
+
+        let subdir = folder.join("subdir.lock");
+        crate::test_folders::create_dir_all(&subdir).expect("subdir");
+        std::fs::set_permissions(&subdir, std::fs::Permissions::from_mode(0o000))
+            .expect("unreadable subdir");
+        let repaired_dir = repair_owned_lock_mode(&subdir);
+        let dir_mode = std::fs::symlink_metadata(&subdir).expect("subdir").mode() & 0o7777;
+        std::fs::set_permissions(&subdir, std::fs::Permissions::from_mode(0o700))
+            .expect("restore subdir");
+        assert!(!repaired_dir);
+        assert_eq!(dir_mode, 0o000);
+
+        assert!(!repair_owned_lock_mode(&folder.join("missing.lock")));
+    }
+
+    #[test]
+    fn take_lock_recovers_mode_000_owned_lock_and_refuses_symlinked_lock() {
+        let dir = crate::test_folders::tempdir().expect("dir");
+        let folder = private_data_dir(&dir);
+        let socket = folder.join("ArdiaControl.sock");
+        let lock = lock_path(&socket);
+
+        std::fs::write(&lock, b"").expect("lock");
+        std::fs::set_permissions(&lock, std::fs::Permissions::from_mode(0o000))
+            .expect("unreadable");
+        let held = take_lock(&socket).expect("mode-000 owned lock recovers");
+        assert_eq!(
+            std::fs::symlink_metadata(&lock).expect("lock").mode() & 0o7777,
+            0o600
+        );
+        drop(held);
+
+        std::fs::remove_file(&lock).expect("remove lock");
+        let target = folder.join("elsewhere");
+        std::fs::write(&target, b"").expect("target");
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o000))
+            .expect("unreadable target");
+        std::os::unix::fs::symlink(&target, &lock).expect("symlink");
+        let refused = take_lock(&socket);
+        let target_mode = std::fs::symlink_metadata(&target).expect("target").mode() & 0o7777;
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o600))
+            .expect("restore target");
+        assert!(refused.is_err(), "symlinked lock must not be followed");
+        assert_eq!(target_mode, 0o000);
+    }
+}
