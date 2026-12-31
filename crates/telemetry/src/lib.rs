@@ -56,9 +56,9 @@ pub fn test_endpoint(isolated: bool, value: Option<&str>) -> Option<String> {
     if !isolated {
         return None;
     }
-    let rest = value.strip_prefix("http://")?;
-    let host = rest.split(['/', ':']).next()?;
-    matches!(host, "127.0.0.1" | "localhost").then(|| value.to_owned())
+    let url = url::Url::parse(value).ok()?;
+    let plain = url.scheme() == "http" && url.username().is_empty() && url.password().is_none();
+    (plain && matches!(url.host_str(), Some("127.0.0.1" | "localhost"))).then(|| value.to_owned())
 }
 
 pub fn start(config: Config) -> ClientSession {
@@ -458,5 +458,23 @@ mod tests {
         assert!(test_endpoint(true, Some("http://evil.example/")).is_none());
         assert!(test_endpoint(true, Some("http://127.0.0.1.evil.example/")).is_none());
         assert!(test_endpoint(true, None).is_none());
+        for good in [
+            "http://localhost/x",
+            "http://localhost:/x",
+            "http://localhost:9000?test=1",
+        ] {
+            assert!(test_endpoint(true, Some(good)).is_some(), "{good}");
+        }
+        for bad in [
+            "http://127.0.0.1:pass@evil.example/otel",
+            "http://localhost:80@evil.example/",
+            "http://127.0.0.1:notaport/",
+            "http://127.0.0.1:+80/",
+            "http://127.0.0.1:65536/",
+            "http://user@localhost/",
+            "http://evil.example\\@localhost/",
+        ] {
+            assert_eq!(test_endpoint(true, Some(bad)), None, "{bad}");
+        }
     }
 }
