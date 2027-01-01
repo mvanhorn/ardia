@@ -305,6 +305,13 @@ test("query --fields splits on top-level commas and reads @attributes", () => {
   expect(rowsText(".none", 0, false, [])).toBe("No visible matches for .none");
 });
 
+test("query at its most rows doesn't suggest the --limit it already used", () => {
+  const head = (shown: number) => rowsText("tr", shown, true, []).split("\n")[0];
+  expect(head(50)).toBe("50 rows for tr, and more match (--limit 100 for more):");
+  expect(head(499)).toBe("499 rows for tr, and more match (--limit 500 for more):");
+  expect(head(500)).toBe("500 rows for tr, and more match:");
+});
+
 test("form lines show role, label, state, validation and ref, and mask secrets", () => {
   const field = (extra: Partial<Field>): Field => ({
     ref: "e1", role: "textbox", label: "Email", type: "email", name: "email", value: "", checked: null, disabled: false, required: true, readonly: false, invalid: "Please fill out this field.", options: null, ...extra,
