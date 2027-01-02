@@ -82,15 +82,16 @@ pub fn parse_iso(text: &str) -> Option<i64> {
     };
     let (year, month, day) = (number(0, 4)?, number(5, 7)?, number(8, 10)?);
     let (hour, minute, second) = (number(11, 13)?, number(14, 16)?, number(17, 19)?);
-    let millis = if bytes.get(19) == Some(&b'.') {
-        let digits: String = text[20..]
-            .chars()
-            .take_while(char::is_ascii_digit)
-            .take(3)
-            .collect();
-        format!("{digits:0<3}").parse::<i64>().ok()?
-    } else {
+    let tail = text.get(19..)?;
+    let millis = if tail == "Z" {
         0
+    } else {
+        let frac = tail.strip_prefix('.')?.strip_suffix('Z')?;
+        if frac.is_empty() || frac.len() > 9 || !frac.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        let digits = &frac[..frac.len().min(3)];
+        format!("{digits:0<3}").parse::<i64>().ok()?
     };
     if !(1..=12).contains(&month) || hour > 23 || minute > 59 || second > 59 {
         return None;
@@ -148,6 +149,26 @@ mod tests {
             "2026-11-24T-1:-1:-1Z",
             "2026-11-24T+1:44:55Z",
             "2026-11-24T12X44Y55Z",
+        ] {
+            assert_eq!(parse_iso(text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn non_utc_suffixes_and_invalid_fractional_seconds_are_refused() {
+        assert_eq!(parse_iso("2026-11-24T12:44:55.1Z"), Some(1_795_524_295_100));
+        assert_eq!(
+            parse_iso("2026-11-24T12:44:55.184999999Z"),
+            Some(1_795_524_295_184)
+        );
+        for text in [
+            "2026-11-24T12:44:55+02:00",
+            "2026-11-24T12:44:55X",
+            "2026-11-24T12:44:55.Z",
+            "2026-11-24T12:44:55.12xZ",
+            "2026-11-24T12:44:55.123+00:00",
+            "2026-11-24T12:44:55.1234567890Z",
+            "2026-11-24T12:44:55Zextra",
         ] {
             assert_eq!(parse_iso(text), None, "{text}");
         }
