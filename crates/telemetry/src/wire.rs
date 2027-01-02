@@ -76,7 +76,7 @@ pub fn otlp_attributes(values: &Map<String, Value>) -> Vec<Value> {
 }
 
 fn nanos(ms: i64) -> String {
-    format!("{ms}000000")
+    (i128::from(ms.max(0)) * 1_000_000).to_string()
 }
 
 pub fn event_record(event: &QueuedEvent) -> LogRecord {
@@ -212,6 +212,26 @@ mod tests {
         assert_eq!(
             (warn.severity_number, warn.severity_text.as_str()),
             (13, "WARN")
+        );
+    }
+
+    #[test]
+    fn zero_and_negative_timestamps_format_as_zero_nanos() {
+        assert_eq!(
+            log_record(Level::Warn, "m", &Map::new(), 0).time_unix_nano,
+            "0"
+        );
+        assert_eq!(
+            log_record(Level::Warn, "m", &Map::new(), -1).time_unix_nano,
+            "0"
+        );
+        assert_eq!(
+            log_record(Level::Warn, "m", &Map::new(), i64::MIN).time_unix_nano,
+            "0"
+        );
+        assert_eq!(
+            log_record(Level::Warn, "m", &Map::new(), 5).time_unix_nano,
+            "5000000"
         );
     }
 }
